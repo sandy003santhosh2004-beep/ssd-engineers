@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="12" fill="#0a1a33"/>
+  <rect x="4" y="4" width="56" height="56" rx="9" stroke="#f26b1d" stroke-width="2.5" stroke-opacity="0.85"/>
+  <!-- U-channel perforated cable tray profile -->
+  <path d="M13 18H19V42H45V18H51V48H13V18Z" fill="#d9dee5"/>
+  <path d="M11 18H21V22H11V18ZM43 18H53V22H43V18Z" fill="#f26b1d"/>
+  <!-- Perforation slots -->
+  <rect x="22" y="34" width="5" height="3" rx="1.5" fill="#f26b1d"/>
+  <rect x="29.5" y="34" width="5" height="3" rx="1.5" fill="#f26b1d"/>
+  <rect x="37" y="34" width="5" height="3" rx="1.5" fill="#f26b1d"/>
+  <rect x="22" y="27" width="5" height="3" rx="1.5" fill="#7898cc"/>
+  <rect x="29.5" y="27" width="5" height="3" rx="1.5" fill="#7898cc"/>
+  <rect x="37" y="27" width="5" height="3" rx="1.5" fill="#7898cc"/>
+</svg>
