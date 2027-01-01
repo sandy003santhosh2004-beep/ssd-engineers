@@ -79,6 +79,8 @@ export function AdminPricingPage() {
         const dim = `${p.width_mm}x${p.height_mm}`;
         const hit =
           p.name.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q) ||
           p.product_code.toLowerCase().includes(q) ||
           (p.material ?? '').toLowerCase().includes(q) ||
           String(p.width_mm).includes(q) ||
@@ -111,7 +113,7 @@ export function AdminPricingPage() {
     try {
       await setProductPrice(editing.id, parsed);
       setNotice(
-        `Updated price for ${editing.product_code} (${editing.width_mm} × ${editing.height_mm} mm, ${formatThickness(editing.thickness_mm)} mm) to ${formatINR(parsed)}/kg.`,
+        `Updated price for ${editing.name} [${editing.sku}] (${editing.width_mm} × ${editing.height_mm} mm, ${formatThickness(editing.thickness_mm)} mm) to ${formatINR(parsed)}/kg.`,
       );
       setEditing(null);
       await Promise.all([loadProducts(), refreshPublicData()]);
@@ -248,7 +250,8 @@ export function AdminPricingPage() {
           <table className="min-w-full divide-y divide-steel-200 text-left text-xs">
             <thead className="bg-navy-900 font-semibold uppercase tracking-wider text-white">
               <tr>
-                <th className="px-4 py-3">Product</th>
+                <th className="px-4 py-3">Product Name</th>
+                <th className="px-4 py-3">SKU</th>
                 <th className="px-4 py-3">Material</th>
                 <th className="px-4 py-3">Height</th>
                 <th className="px-4 py-3">Width</th>
@@ -261,13 +264,13 @@ export function AdminPricingPage() {
             <tbody className="divide-y divide-steel-100">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-steel-500">
+                  <td colSpan={9} className="px-4 py-8 text-center text-steel-500">
                     Loading product prices...
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-steel-500">
+                  <td colSpan={9} className="px-4 py-8 text-center text-steel-500">
                     No products match the current search/filters.
                   </td>
                 </tr>
@@ -276,7 +279,12 @@ export function AdminPricingPage() {
                   <tr key={p.id} className={!p.is_active ? 'bg-steel-50/70 opacity-70' : 'hover:bg-steel-50/60'}>
                     <td className="px-4 py-3">
                       <div className="font-bold text-navy-900">{p.name}</div>
-                      <div className="font-mono text-[11px] text-steel-500">{p.product_code}</div>
+                      <div className="text-[11px] text-steel-500">
+                        {p.category} · {formatThickness(p.thickness_mm)} mm thick
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] font-bold text-navy-900">
+                      {p.sku}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 font-medium text-steel-700">
                       {p.material || '—'}
@@ -349,8 +357,9 @@ export function AdminPricingPage() {
             <form onSubmit={handleSavePrice} className="space-y-4 p-5 text-xs">
               {/* Read-only product details */}
               <div className="space-y-1.5 rounded-lg border border-steel-200 bg-steel-50 p-4">
-                <div className="font-mono text-[11px] font-semibold text-steel-500">{editing.product_code}</div>
+                <div className="text-[11px] font-semibold uppercase text-steel-500">Product Name</div>
                 <div className="text-sm font-bold text-navy-900">{editing.name}</div>
+                <div className="font-mono text-[11px] font-semibold text-steel-500">SKU: {editing.sku}</div>
                 <div className="grid grid-cols-2 gap-2 pt-2 text-xs text-steel-700">
                   <div>
                     Material: <strong>{editing.material || '—'}</strong>
@@ -416,7 +425,8 @@ export function AdminPricingPage() {
           <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-steel-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-steel-200 bg-navy-900 px-5 py-4 text-white">
               <div>
-                <span className="font-mono text-[11px] text-accent-400">{historyProduct.product_code}</span>
+                <span className="font-mono text-[11px] text-accent-400">{historyProduct.sku}</span>
+                <div className="text-sm font-semibold normal-case text-white">{historyProduct.name}</div>
                 <h3 className="font-display text-lg font-bold uppercase">
                   Price History — {historyProduct.width_mm} × {historyProduct.height_mm} mm (
                   {formatThickness(historyProduct.thickness_mm)} mm)
