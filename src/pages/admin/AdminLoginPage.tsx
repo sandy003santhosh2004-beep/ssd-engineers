@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Database, Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { BrandLogo } from '../../components/BrandLogo';
@@ -7,6 +7,29 @@ import { useAppData } from '../../context/AppDataContext';
 import { useAuth } from '../../context/AuthContext';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { validateEmail } from '../../lib/validation';
+
+const LOCKOUT_KEY = 'ssd_admin_login_guard_v1';
+const MAX_ATTEMPTS = 5;
+const LOCKOUT_SECONDS = 60;
+
+function readGuard(): { attempts: number; lockedUntil: number } {
+  try {
+    const raw = sessionStorage.getItem(LOCKOUT_KEY);
+    if (!raw) return { attempts: 0, lockedUntil: 0 };
+    const p = JSON.parse(raw);
+    return { attempts: Number(p.attempts) || 0, lockedUntil: Number(p.lockedUntil) || 0 };
+  } catch {
+    return { attempts: 0, lockedUntil: 0 };
+  }
+}
+
+function writeGuard(attempts: number, lockedUntil: number) {
+  try {
+    sessionStorage.setItem(LOCKOUT_KEY, JSON.stringify({ attempts, lockedUntil }));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function AdminLoginPage() {
   const { isAdmin, loading, signIn, authError } = useAuth();
@@ -19,6 +42,20 @@ export function AdminLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [lockSecondsLeft, setLockSecondsLeft] = useState<number>(() => {
+    const g = readGuard();
+    return Math.max(0, Math.ceil((g.lockedUntil - Date.now()) / 1000));
+  });
+
+  useEffect(() => {
+    if (lockSecondsLeft <= 0) return;
+    const t = window.setInterval(() => {
+      const g = readGuard();
+      const left = Math.max(0, Math.ceil((g.lockedUntil - Date.now()) / 1000));
+      setLockSecondsLeft(left);
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [lockSecondsLeft]);
 
   const redirectTo = (location.state as { from?: string } | null)?.from || '/admin';
 
@@ -29,6 +66,14 @@ export function AdminLoginPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
+
+    const g = readGuard();
+    if (g.lockedUntil > Date.now()) {
+      const left = Math.ceil((g.lockedUntil - Date.now()) / 1000);
+      setLockSecondsLeft(left);
+      setFormError(`Too many failed login attempts. Please wait ${left} seconds before trying again.`);
+      return;
+    }
 
     const emailErr = validateEmail(email, true);
     if (emailErr) {
@@ -43,9 +88,19 @@ export function AdminLoginPage() {
     setSubmitting(true);
     try {
       await signIn(email, password);
+      writeGuard(0, 0);
       navigate(redirectTo, { replace: true });
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Sign-in failed.');
+      const nextAttempts = g.attempts + 1;
+      if (nextAttempts >= MAX_ATTEMPTS) {
+        const until = Date.now() + LOCKOUT_SECONDS * 1000;
+        writeGuard(0, until);
+        setLockSecondsLeft(LOCKOUT_SECONDS);
+        setFormError(`Too many failed login attempts. Login is temporarily locked for ${LOCKOUT_SECONDS} seconds.`);
+      } else {
+        writeGuard(nextAttempts, 0);
+        setFormError(err instanceof Error ? err.message : 'Invalid email or password.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -160,11 +215,17 @@ export function AdminLoginPage() {
 
             <button
               type="submit"
-              disabled={!isSupabaseConfigured || submitting}
+              disabled={!isSupabaseConfigured || submitting || lockSecondsLeft > 0}
               className="btn-primary w-full py-3"
             >
               <Lock className="h-4 w-4" />
-              <span>{submitting ? 'Verifying Credentials...' : 'Sign In to Dashboard'}</span>
+              <span>
+                {lockSecondsLeft > 0
+                  ? `Locked (${lockSecondsLeft}s)`
+                  : submitting
+                    ? 'Verifying Credentials...'
+                    : 'Sign In to Dashboard'}
+              </span>
             </button>
           </form>
 

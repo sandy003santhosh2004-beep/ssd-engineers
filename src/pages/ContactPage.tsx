@@ -70,6 +70,8 @@ export function ContactPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submittedOk, setSubmittedOk] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
+  const [lastSubmitAt, setLastSubmitAt] = useState(0);
 
   const heights = useMemo(() => groupByHeight(products).map((c) => c.height), [products]);
   const widths = useMemo(() => uniqueSorted(products.map((p) => p.width_mm)), [products]);
@@ -141,6 +143,18 @@ export function ContactPage() {
     setSubmitError(null);
     setSubmittedOk(false);
 
+    // Anti-spam honeypot: bots filling the hidden field are silently ignored
+    if (honeypot.trim() !== '') {
+      setSubmittedOk(true);
+      setForm(INITIAL_FORM);
+      return;
+    }
+
+    if (Date.now() - lastSubmitAt < 10_000) {
+      setSubmitError('Please wait a few seconds before submitting another enquiry.');
+      return;
+    }
+
     if (!validateForm()) return;
 
     if (!isLiveDatabase) {
@@ -166,6 +180,7 @@ export function ContactPage() {
         source: 'contact_form',
       });
       setSubmittedOk(true);
+      setLastSubmitAt(Date.now());
       setForm(INITIAL_FORM);
     } catch (err) {
       setSubmitError(errorMessage(err, 'Failed to submit your enquiry. Please try again.'));
@@ -357,6 +372,18 @@ export function ContactPage() {
               )}
 
               <div className="mt-6 grid gap-5 sm:grid-cols-2">
+                {/* Invisible anti-spam honeypot field */}
+                <div className="sr-only" aria-hidden="true">
+                  <label htmlFor="enq-website">Leave this field blank</label>
+                  <input
+                    id="enq-website"
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={honeypot}
+                    onChange={(e) => setHoneypot(e.target.value)}
+                  />
+                </div>
                 {/* 1. Customer Name */}
                 <div>
                   <label htmlFor="enq-name" className="mb-1.5 block text-xs font-semibold uppercase text-steel-700">

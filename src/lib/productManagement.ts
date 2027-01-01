@@ -135,12 +135,25 @@ export function downloadBarcodeLabel(product: Product) {
 
 export function printBarcodeLabel(product: Product) {
   const dataUrl = createBarcodeLabelDataUrl(product);
-  const win = window.open('', '_blank', 'width=540,height=380');
+  const win = window.open('', '_blank', 'noopener,noreferrer,width=540,height=380');
   if (!win) return;
-  win.document.write(`<!doctype html><html><head><title>${product.sku} Barcode Label</title>
-    <style>body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff}img{max-width:100%;height:auto}@media print{@page{margin:6mm}}</style>
-    </head><body><img src="${dataUrl}" alt="${product.sku}" onload="window.print();window.onafterprint=()=>window.close();" /></body></html>`);
-  win.document.close();
+
+  const doc = win.document;
+  doc.title = `${product.sku} Barcode Label`;
+
+  const style = doc.createElement('style');
+  style.textContent =
+    'body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#fff}img{max-width:100%;height:auto}@media print{@page{margin:6mm}}';
+  doc.head.appendChild(style);
+
+  const img = doc.createElement('img');
+  img.src = dataUrl;
+  img.alt = product.sku;
+  img.addEventListener('load', () => {
+    win.print();
+    win.onafterprint = () => win.close();
+  });
+  doc.body.appendChild(img);
 }
 
 // ---------------------------------------------------------------------------
@@ -388,10 +401,24 @@ export function parseImportRows(
   return { validItems, validationErrors };
 }
 
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024; // 5 MB safety limit
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export async function readSpreadsheetFile(file: File): Promise<Record<string, unknown>[]> {
+  if (file.size > MAX_IMPORT_BYTES) {
+    throw new Error('Spreadsheet file must be 5 MB or smaller.');
+  }
   const buf = await file.arrayBuffer();
-  const wb = XLSX.read(buf, { type: 'array' });
+  const wb = XLSX.read(buf, { type: 'array', cellFormula: false, cellHTML: false });
   const firstSheet = wb.SheetNames[0];
   if (!firstSheet) return [];
-  return XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[firstSheet], { defval: '' });
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[firstSheet], { defval: '' });
+  // Defensively strip prototype-pollution keys
+  return rawRows.map((row) => {
+    const clean: Record<string, unknown> = Object.create(null);
+    for (const [k, v] of Object.entries(row)) {
+      if (!FORBIDDEN_KEYS.has(k)) clean[k] = v;
+    }
+    return clean;
+  });
 }

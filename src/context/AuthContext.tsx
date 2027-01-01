@@ -17,6 +17,8 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+const ADMIN_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes inactivity timeout
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [adminProfile, setAdminProfile] = useState<AdminProfile | null>(null);
@@ -123,11 +125,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     if (supabase) {
-      await supabase.auth.signOut();
+      try {
+        await supabase.auth.signOut({ scope: 'global' });
+      } catch {
+        await supabase.auth.signOut();
+      }
     }
     setSession(null);
     setAdminProfile(null);
   }, []);
+
+  // Automatically expire idle administrator sessions after 30 minutes of inactivity
+  useEffect(() => {
+    if (!session?.user || !adminProfile?.is_active) return;
+
+    let timerId: number;
+    const resetTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        setAuthError('Your administrator session expired due to inactivity. Please sign in again.');
+        void signOut();
+      }, ADMIN_IDLE_TIMEOUT_MS);
+    };
+
+    const events: (keyof WindowEventMap)[] = ['pointerdown', 'keydown', 'mousemove', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [session, adminProfile, signOut]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

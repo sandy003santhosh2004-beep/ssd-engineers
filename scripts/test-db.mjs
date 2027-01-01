@@ -81,7 +81,8 @@ await db.exec(read('supabase/seed.sql'));
 await db.exec(read('supabase/migrations/20270101000100_product_wise_pricing.sql'));
 await db.exec(read('supabase/migrations/20270101000200_product_management_upgrade.sql'));
 await db.exec(read('supabase/migrations/20270101000300_perforated_cable_trays_only.sql'));
-check('all migrations including perforated_cable_trays_only applied cleanly without data loss', true);
+await db.exec(read('supabase/migrations/20270101000400_security_hardening.sql'));
+check('all migrations including security_hardening applied cleanly without data loss', true);
 
 await db.exec(`
   insert into auth.users (id, email) values
@@ -318,6 +319,52 @@ await expectError(
   /Not authorised/,
 );
 check('non-admin sees 0 rows in product_stock_history', (await rows(`select * from public.product_stock_history`)).length === 0);
+
+console.log('\nSecurity Hardening Tests: Audit Logs, Rate Limiting, XSS Guards, Legacy Lockout');
+check('non-admin sees 0 rows in admin_audit_logs', (await rows(`select * from public.admin_audit_logs`)).length === 0);
+const delRes = await db.query(`delete from public.products where id = $1`, [prodA.id]);
+check('non-admin cannot delete products (0 rows affected by RLS)', delRes.affectedRows === 0);
+check('non-admin cannot read private customer quotations (0 rows)', (await rows(`select * from public.quotations`)).length === 0);
+check('non-admin cannot read private customer enquiries (0 rows)', (await rows(`select * from public.enquiries`)).length === 0);
+
+await as('anon');
+await expectError(
+  'anon cannot read legacy pricing_settings table',
+  () => rows(`select * from public.pricing_settings`),
+  /permission denied/,
+);
+await expectError(
+  'anon cannot read admin_audit_logs',
+  () => rows(`select * from public.admin_audit_logs`),
+  /permission denied/,
+);
+await expectError(
+  'DB rejects XSS script-tag payload in public enquiry',
+  () => rows(`insert into public.enquiries (customer_name, mobile, message) values ('<script>alert(1)</script>', '+91 98765 00001', 'hi')`),
+  /Invalid characters/,
+);
+await expectError(
+  'DB rejects XSS script-tag payload in create_quotation',
+  () => rows(`select public.create_quotation('<script>x</script>', '+91 98765 00002', $1::jsonb)`, [JSON.stringify([{ product_id: prodA.id, weight_kg: 5 }])]),
+  /Invalid characters/,
+);
+for (let i = 0; i < 5; i++) {
+  await rows(`insert into public.enquiries (customer_name, mobile, message) values ('Rate Test', '+91 98765 99999', 'test')`);
+}
+await expectError(
+  'DB rate-limits 6th enquiry from same mobile within 15 minutes',
+  () => rows(`insert into public.enquiries (customer_name, mobile, message) values ('Rate Test', '+91 98765 99999', 'spam')`),
+  /Too many enquiries/,
+);
+
+await as('authenticated', ADMIN_ID);
+const auditRows = await rows(`select action, entity_type from public.admin_audit_logs`);
+check('Admin audit log recorded admin product/price/stock operations', auditRows.length >= 3, `got ${auditRows.length}`);
+await expectError(
+  'Admin cannot delete immutable audit log records',
+  () => rows(`delete from public.admin_audit_logs`),
+  /permission denied/,
+);
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 await db.close();

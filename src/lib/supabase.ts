@@ -35,8 +35,15 @@ export function errorMessage(err: unknown, fallback = 'Something went wrong. Ple
   }
   if (e.code === '23505') return 'This record already exists.';
   if (e.code === '23514') return 'Some values are outside the allowed range. Please check the form.';
+  if (e.code === 'P0001' || e.code === '22023') {
+    return e.message || fallback;
+  }
   if (/Failed to fetch|NetworkError/i.test(e.message ?? '')) {
     return 'Unable to reach the server. Please check your internet connection.';
+  }
+  // Never leak raw Postgres/PostgREST schema internals to browser users
+  if (/relation |column |constraint |syntax error|duplicate key value/i.test(e.message ?? '')) {
+    return fallback;
   }
   return e.message || fallback;
 }
