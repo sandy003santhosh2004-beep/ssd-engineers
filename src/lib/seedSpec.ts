@@ -30,18 +30,28 @@ export function buildSeedSpecificationProducts(): Product[] {
       const thkLabel = String(Number(thickness));
       for (const width of widths) {
         const code = `PT-H${height}-W${width}-T${thkLabel}`;
+        const sku = `SSD-PCT-${String(height).padStart(3, '0')}-${String(Math.round(thickness * 10)).padStart(3, '0')}-${String(width).padStart(3, '0')}`;
         const isLimited = width === 50 && height === 50 && thickness === 1.8;
         out.push({
           id: `seed-${code.toLowerCase()}`,
           product_code: code,
+          sku,
+          barcode: sku,
           name: `Perforated Cable Tray ${width} × ${height} mm`,
           category: 'Perforated Cable Tray',
+          product_type: 'Perforated Cable Tray',
           material: null,
           width_mm: width,
           height_mm: height,
           thickness_mm: thickness,
           availability: isLimited ? 'limited_stock' : 'made_to_order',
           is_active: true,
+          image_url: null,
+          opening_stock: 0,
+          current_stock: 0,
+          minimum_stock: 0,
+          stock_unit: 'pcs',
+          specifications_notes: null,
           price_per_kg: null,
           price_updated_at: null,
         });

@@ -79,7 +79,8 @@ await db.exec(read('supabase/migrations/20261231000100_initial_schema.sql'));
 await db.exec(read('supabase/migrations/20261231000200_storage.sql'));
 await db.exec(read('supabase/seed.sql'));
 await db.exec(read('supabase/migrations/20270101000100_product_wise_pricing.sql'));
-check('all migrations including product_wise_pricing applied cleanly without data loss', true);
+await db.exec(read('supabase/migrations/20270101000200_product_management_upgrade.sql'));
+check('all migrations including product_management_upgrade applied cleanly without data loss', true);
 
 await db.exec(`
   insert into auth.users (id, email) values
@@ -229,6 +230,71 @@ const q2 = (
   ])
 )[0].q;
 check('New quotation uses updated Product A price: 10 kg × ₹160 = ₹1,600.00', Number(q2.grand_total) === 1600);
+
+console.log('\nProduct Management Upgrade: SKU, Barcode, Matrix Batch, Stock & History');
+await as('authenticated', ADMIN_ID);
+check('existing product auto-backfilled SKU SSD-PCT-050-018-050', prodA.sku === 'SSD-PCT-050-018-050', prodA.sku);
+check('existing product barcode matches SKU', prodA.barcode === prodA.sku, prodA.barcode);
+
+await expectError(
+  'SKU is permanent after product creation (cannot be changed on UPDATE)',
+  () => rows(`update public.products set sku = 'SSD-PCT-999-999-999' where id = $1`, [prodA.id]),
+  /permanent/,
+);
+
+const batchRes = (
+  await rows(`select public.admin_create_products_batch($1::jsonb) as r`, [
+    JSON.stringify([
+      {
+        category: 'Ladder Cable Tray',
+        product_type: 'Ladder Cable Tray',
+        material: 'GI',
+        height_mm: 100,
+        width_mm: 300,
+        thickness_mm: 2,
+        price_per_kg: 155,
+        opening_stock: 40,
+        current_stock: 40,
+        minimum_stock: 10,
+        stock_unit: 'pcs',
+      },
+      {
+        // Duplicate of existing prodA configuration -> must fail without aborting valid row 1
+        category: 'Perforated Cable Tray',
+        height_mm: 50,
+        width_mm: 50,
+        thickness_mm: 1.8,
+      },
+    ]),
+  ])
+)[0].r;
+
+check('Matrix/Batch created 1 new product and rejected 1 duplicate', batchRes.created_count === 1 && batchRes.failed_count === 1);
+check('Auto-generated SKU for Ladder Cable Tray = SSD-LCT-100-020-300', batchRes.created[0].sku === 'SSD-LCT-100-020-300', batchRes.created[0]?.sku);
+
+const newProdId = batchRes.created[0].id;
+const newProdPrice = (await rows(`select price_per_kg from public.product_prices where product_id = $1`, [newProdId]))[0];
+check('Matrix/Batch saved individual price ₹155/kg', Number(newProdPrice.price_per_kg) === 155);
+
+await rows(`select public.admin_update_product_stock($1, 8, 10, 'pcs', 'Dispatched 32 pcs')`, [newProdId]);
+const stkHist = await rows(`select previous_stock, new_stock, change_qty, reason from public.product_stock_history where product_id = $1 order by changed_at asc`, [newProdId]);
+check(
+  'Stock history logs Opening stock (0 -> 40) and update (40 -> 8, delta -32)',
+  stkHist.length === 2 && Number(stkHist[0].new_stock) === 40 && Number(stkHist[1].new_stock) === 8 && Number(stkHist[1].change_qty) === -32,
+);
+
+await as('authenticated', USER_ID);
+await expectError(
+  'non-admin cannot run admin_create_products_batch',
+  () => rows(`select public.admin_create_products_batch('[{"height_mm":50,"width_mm":120,"thickness_mm":2}]'::jsonb)`),
+  /Not authorised/,
+);
+await expectError(
+  'non-admin cannot run admin_update_product_stock',
+  () => rows(`select public.admin_update_product_stock($1, 99)`, [newProdId]),
+  /Not authorised/,
+);
+check('non-admin sees 0 rows in product_stock_history', (await rows(`select * from public.product_stock_history`)).length === 0);
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 await db.close();

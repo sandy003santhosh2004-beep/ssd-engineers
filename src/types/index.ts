@@ -3,19 +3,74 @@ export type Availability = 'in_stock' | 'limited_stock' | 'made_to_order' | 'out
 export interface Product {
   id: string;
   product_code: string;
+  sku: string;
+  barcode: string;
   name: string;
   category: string;
+  product_type?: string;
   material: string | null;
   width_mm: number;
   height_mm: number;
   thickness_mm: number;
   availability: Availability;
   is_active: boolean;
+  image_url?: string | null;
+  opening_stock: number;
+  current_stock: number;
+  minimum_stock: number;
+  stock_unit: string;
+  specifications_notes?: string | null;
   /** Independently managed manual price per kg for this exact product (null if not set). */
   price_per_kg: number | null;
   price_updated_at?: string | null;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface ProductCategory {
+  id: string;
+  name: string;
+  code: string;
+  created_at?: string;
+}
+
+export interface ProductStockHistoryEntry {
+  id: string;
+  product_id: string;
+  previous_stock: number;
+  new_stock: number;
+  change_qty: number;
+  reason: string | null;
+  changed_by: string | null;
+  changed_by_email: string | null;
+  changed_at: string;
+}
+
+export interface BatchProductInput {
+  category: string;
+  product_type?: string;
+  material?: string | null;
+  name?: string;
+  sku?: string;
+  height_mm: number;
+  width_mm: number;
+  thickness_mm: number;
+  price_per_kg?: number | null;
+  opening_stock?: number;
+  current_stock?: number;
+  minimum_stock?: number;
+  stock_unit?: string;
+  availability?: Availability;
+  is_active?: boolean;
+  image_url?: string | null;
+  specifications_notes?: string | null;
+}
+
+export interface BatchCreateResult {
+  created_count: number;
+  failed_count: number;
+  created: { row: number; id: string; sku: string }[];
+  errors: { row: number; sku: string | null; message: string }[];
 }
 
 export interface ProductPriceHistoryEntry {

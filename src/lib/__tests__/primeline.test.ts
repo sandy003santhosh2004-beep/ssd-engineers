@@ -3,6 +3,7 @@ import { filterProducts, groupByHeight, groupByHeightAndThickness, DEFAULT_FILTE
 import { formatDateTimeIST, formatDimensions, formatINR, formatINRText, istInputToISO, toISTInputValue } from '../format';
 import { buildQuotationPdf, ESTIMATE_STAMP } from '../pdf';
 import { lineSubtotal, NO_PRICE_MESSAGE, parseWeight, quoteTotals } from '../quote';
+import { getStockLevel, parseImportRows, previewProductSku } from '../productManagement';
 import { buildSeedSpecificationProducts, INITIAL_COMPANY } from '../seedSpec';
 import { validateEmail, validateName, validateOptionalNumber, validatePhone } from '../validation';
 import { buildQuoteWhatsAppMessage, normalizePhoneDigits, telLink, whatsappLink } from '../whatsapp';
@@ -34,6 +35,8 @@ describe('SSD Engineers catalogue & filtering', () => {
     const extra: Product = {
       id: 'custom-150',
       product_code: 'PT-H150-W300-T2',
+      sku: 'SSD-PCT-150-020-300',
+      barcode: 'SSD-PCT-150-020-300',
       name: 'Perforated Cable Tray 300 × 150 mm',
       category: 'Perforated Cable Tray',
       material: 'GI',
@@ -42,6 +45,10 @@ describe('SSD Engineers catalogue & filtering', () => {
       thickness_mm: 2,
       availability: 'made_to_order',
       is_active: true,
+      opening_stock: 0,
+      current_stock: 0,
+      minimum_stock: 0,
+      stock_unit: 'pcs',
       price_per_kg: 145,
     };
     const cats = groupByHeight([...products, extra]);
@@ -210,5 +217,64 @@ describe('WhatsApp, validation, and multi-rate PDF quotation generation', () => 
     expect(doc.getNumberOfPages()).toBe(1);
     expect(doc.output().startsWith('%PDF-')).toBe(true);
     expect(ESTIMATE_STAMP).toBe('ESTIMATE – SUBJECT TO FINAL CONFIRMATION');
+  });
+});
+
+describe('Product Management Upgrade (SKU, Stock Levels, Import Validation)', () => {
+  it('generates exact SSD-CAT-HHH-TTT-WWW SKU format', () => {
+    const cats = [{ id: '1', name: 'Perforated Cable Tray', code: 'PCT' }];
+    expect(previewProductSku('Perforated Cable Tray', 50, 1.8, 50, cats)).toBe('SSD-PCT-050-018-050');
+    expect(previewProductSku('Perforated Cable Tray', 50, 1.8, 100, cats)).toBe('SSD-PCT-050-018-100');
+    expect(previewProductSku('Perforated Cable Tray', 75, 2, 150, cats)).toBe('SSD-PCT-075-020-150');
+  });
+
+  it('classifies In Stock, Low Stock, and Out of Stock accurately', () => {
+    expect(getStockLevel({ current_stock: 0, minimum_stock: 5 })).toBe('out_of_stock');
+    expect(getStockLevel({ current_stock: 5, minimum_stock: 10 })).toBe('low_stock');
+    expect(getStockLevel({ current_stock: 25, minimum_stock: 10 })).toBe('in_stock');
+  });
+
+  it('validates Excel/CSV import rows for missing names, duplicate SKUs, invalid prices & stock', () => {
+    const existing = buildSeedSpecificationProducts();
+    const parsed = parseImportRows(
+      [
+        { 'Product Name': '', 'Height (mm)': 50, 'Width (mm)': 120, 'Thickness (mm)': 2 },
+        {
+          'Product Name': 'Dup SKU Tray',
+          SKU: 'SSD-PCT-050-018-050',
+          'Height (mm)': 125,
+          'Width (mm)': 200,
+          'Thickness (mm)': 2,
+        },
+        {
+          'Product Name': 'Bad Price Tray',
+          'Height (mm)': 125,
+          'Width (mm)': 200,
+          'Thickness (mm)': 2,
+          'Price per kg (INR)': -10,
+        },
+        {
+          'Product Name': 'Bad Stock Tray',
+          'Height (mm)': 125,
+          'Width (mm)': 200,
+          'Thickness (mm)': 2,
+          'Current Stock': -5,
+        },
+        {
+          'Product Name': 'Ladder Tray 125 × 200 mm',
+          Category: 'Ladder Cable Tray',
+          Material: 'GI',
+          'Height (mm)': 125,
+          'Width (mm)': 200,
+          'Thickness (mm)': 2,
+          'Price per kg (INR)': 155,
+          'Current Stock': 30,
+          'Minimum Stock': 10,
+        },
+      ],
+      existing,
+    );
+    expect(parsed.validItems).toHaveLength(1);
+    expect(parsed.validationErrors).toHaveLength(4);
   });
 });

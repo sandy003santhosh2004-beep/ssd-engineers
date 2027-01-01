@@ -2,12 +2,16 @@ import { db } from './supabase';
 import type {
   AdminProfile,
   Availability,
+  BatchCreateResult,
+  BatchProductInput,
   CompanySettings,
   CustomerDetails,
   Enquiry,
   EnquiryStatus,
   Product,
+  ProductCategory,
   ProductPriceHistoryEntry,
+  ProductStockHistoryEntry,
   Quotation,
   QuotationItem,
   QuotationStatus,
@@ -29,14 +33,23 @@ function mapProduct(r: Record<string, unknown>): Product {
   return {
     id: String(r.id),
     product_code: String(r.product_code ?? ''),
+    sku: String(r.sku ?? r.product_code ?? ''),
+    barcode: String(r.barcode ?? r.sku ?? r.product_code ?? ''),
     name: String(r.name ?? ''),
     category: String(r.category ?? 'Perforated Cable Tray'),
+    product_type: typeof r.product_type === 'string' ? r.product_type : String(r.category ?? 'Perforated Cable Tray'),
     material: typeof r.material === 'string' ? r.material : null,
     width_mm: num(r.width_mm),
     height_mm: num(r.height_mm),
     thickness_mm: num(r.thickness_mm),
     availability: r.availability as Availability,
     is_active: Boolean(r.is_active),
+    image_url: typeof r.image_url === 'string' ? r.image_url : null,
+    opening_stock: num(r.opening_stock),
+    current_stock: num(r.current_stock),
+    minimum_stock: num(r.minimum_stock),
+    stock_unit: typeof r.stock_unit === 'string' && r.stock_unit ? r.stock_unit : 'pcs',
+    specifications_notes: typeof r.specifications_notes === 'string' ? r.specifications_notes : null,
     price_per_kg: priceRow ? numOrNull(priceRow.price_per_kg) : null,
     price_updated_at: priceRow && typeof priceRow.updated_at === 'string' ? priceRow.updated_at : null,
     created_at: typeof r.created_at === 'string' ? r.created_at : undefined,
@@ -80,7 +93,7 @@ function mapEnquiry(r: Record<string, unknown>): Enquiry {
 }
 
 const PRODUCT_COLUMNS =
-  'id, product_code, name, category, material, width_mm, height_mm, thickness_mm, availability, is_active, created_at, updated_at, product_prices(price_per_kg, updated_at)';
+  'id, product_code, sku, barcode, name, category, product_type, material, width_mm, height_mm, thickness_mm, availability, is_active, image_url, opening_stock, current_stock, minimum_stock, stock_unit, specifications_notes, created_at, updated_at, product_prices(price_per_kg, updated_at)';
 
 // ---------------------------------------------------------------------------
 // Public
@@ -167,17 +180,27 @@ export async function fetchAllProducts(): Promise<Product[]> {
 export interface ProductInput {
   name?: string;
   category?: string;
+  product_type?: string;
   material?: string | null;
+  sku?: string;
+  barcode?: string;
   width_mm: number;
   height_mm: number;
   thickness_mm: number;
   availability: Availability;
   is_active: boolean;
+  image_url?: string | null;
+  opening_stock?: number;
+  current_stock?: number;
+  minimum_stock?: number;
+  stock_unit?: string;
+  specifications_notes?: string | null;
 }
 
-export async function createProduct(input: ProductInput): Promise<void> {
-  const { error } = await db().from('products').insert(input);
+export async function createProduct(input: ProductInput): Promise<Product> {
+  const { data, error } = await db().from('products').insert(input).select(PRODUCT_COLUMNS).single();
   if (error) throw error;
+  return mapProduct(data as unknown as Record<string, unknown>);
 }
 
 export async function updateProduct(id: string, patch: Partial<ProductInput>): Promise<void> {
@@ -197,6 +220,74 @@ export async function bulkCreateProducts(rows: ProductInput[]): Promise<number> 
     .select('id');
   if (error) throw error;
   return data?.length ?? 0;
+}
+
+export async function createProductsBatch(items: BatchProductInput[]): Promise<BatchCreateResult> {
+  const { data, error } = await db().rpc('admin_create_products_batch', { p_items: items });
+  if (error) throw error;
+  return data as BatchCreateResult;
+}
+
+export async function fetchProductCategories(): Promise<ProductCategory[]> {
+  const { data, error } = await db().from('product_categories').select('id, name, code, created_at').order('name');
+  if (error) throw error;
+  return (data ?? []) as ProductCategory[];
+}
+
+export async function createProductCategory(name: string, code: string): Promise<ProductCategory> {
+  const { data, error } = await db()
+    .from('product_categories')
+    .insert({ name: name.trim(), code: code.trim().toUpperCase() })
+    .select('id, name, code, created_at')
+    .single();
+  if (error) throw error;
+  return data as ProductCategory;
+}
+
+export async function updateProductStock(
+  productId: string,
+  newStock: number,
+  opts: { minimumStock?: number; stockUnit?: string; reason?: string } = {},
+): Promise<void> {
+  const { error } = await db().rpc('admin_update_product_stock', {
+    p_product_id: productId,
+    p_new_stock: newStock,
+    p_minimum_stock: opts.minimumStock ?? null,
+    p_stock_unit: opts.stockUnit ?? null,
+    p_reason: opts.reason?.trim() || null,
+  });
+  if (error) throw error;
+}
+
+export async function fetchProductStockHistory(productId: string, limit = 100): Promise<ProductStockHistoryEntry[]> {
+  const { data, error } = await db()
+    .from('product_stock_history')
+    .select('id, product_id, previous_stock, new_stock, change_qty, reason, changed_by, changed_by_email, changed_at')
+    .eq('product_id', productId)
+    .order('changed_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data ?? []).map((r) => ({
+    ...(r as ProductStockHistoryEntry),
+    previous_stock: num(r.previous_stock),
+    new_stock: num(r.new_stock),
+    change_qty: num(r.change_qty),
+  }));
+}
+
+export async function uploadProductImage(file: File): Promise<string> {
+  const allowed = ['image/png', 'image/jpeg', 'image/webp'];
+  if (!allowed.includes(file.type)) throw new Error('Product image must be PNG, JPG, or WebP.');
+  if (file.size > 3 * 1024 * 1024) throw new Error('Product image must be 3 MB or smaller.');
+  const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+  const path = `products/prod-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+  const { error } = await db().storage.from('product-images').upload(path, file, {
+    cacheControl: '31536000',
+    upsert: false,
+    contentType: file.type,
+  });
+  if (error) throw error;
+  return db().storage.from('product-images').getPublicUrl(path).data.publicUrl;
 }
 
 /** Atomically updates a single product's manual price per kg and appends product_price_history. */
