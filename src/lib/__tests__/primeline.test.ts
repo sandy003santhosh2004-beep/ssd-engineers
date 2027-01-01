@@ -261,9 +261,18 @@ describe('Product Management Upgrade (SKU, Stock Levels, Import Validation)', ()
           'Current Stock': -5,
         },
         {
-          'Product Name': 'Ladder Tray 125 × 200 mm',
-          Category: 'Ladder Cable Tray',
+          'Product Name': 'Bad Category Tray',
+          Category: 'Cable Raceway',
+          'Height (mm)': 125,
+          'Width (mm)': 200,
+          'Thickness (mm)': 2,
+        },
+        {
+          'Product Name': 'Perforated Cable Tray 125 × 200 mm GI',
+          Category: 'Perforated Cable Tray',
           Material: 'GI',
+          Finish: 'Pre-Galvanized',
+          'Length (mm)': 2500,
           'Height (mm)': 125,
           'Width (mm)': 200,
           'Thickness (mm)': 2,
@@ -275,6 +284,6 @@ describe('Product Management Upgrade (SKU, Stock Levels, Import Validation)', ()
       existing,
     );
     expect(parsed.validItems).toHaveLength(1);
-    expect(parsed.validationErrors).toHaveLength(4);
+    expect(parsed.validationErrors).toHaveLength(5);
   });
 });

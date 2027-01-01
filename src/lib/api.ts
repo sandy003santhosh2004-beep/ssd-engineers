@@ -24,6 +24,8 @@ import type {
 const num = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
 const numOrNull = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
+export const PERFORATED_CATEGORY = 'Perforated Cable Tray';
+
 function mapProduct(r: Record<string, unknown>): Product {
   const rawPrice = r.product_prices;
   const priceRow = Array.isArray(rawPrice)
@@ -36,9 +38,11 @@ function mapProduct(r: Record<string, unknown>): Product {
     sku: String(r.sku ?? r.product_code ?? ''),
     barcode: String(r.barcode ?? r.sku ?? r.product_code ?? ''),
     name: String(r.name ?? ''),
-    category: String(r.category ?? 'Perforated Cable Tray'),
-    product_type: typeof r.product_type === 'string' ? r.product_type : String(r.category ?? 'Perforated Cable Tray'),
+    category: String(r.category ?? PERFORATED_CATEGORY),
+    product_type: typeof r.product_type === 'string' ? r.product_type : PERFORATED_CATEGORY,
     material: typeof r.material === 'string' ? r.material : null,
+    finish: typeof r.finish === 'string' ? r.finish : null,
+    length_mm: numOrNull(r.length_mm),
     width_mm: num(r.width_mm),
     height_mm: num(r.height_mm),
     thickness_mm: num(r.thickness_mm),
@@ -93,7 +97,7 @@ function mapEnquiry(r: Record<string, unknown>): Enquiry {
 }
 
 const PRODUCT_COLUMNS =
-  'id, product_code, sku, barcode, name, category, product_type, material, width_mm, height_mm, thickness_mm, availability, is_active, image_url, opening_stock, current_stock, minimum_stock, stock_unit, specifications_notes, created_at, updated_at, product_prices(price_per_kg, updated_at)';
+  'id, product_code, sku, barcode, name, category, product_type, material, finish, length_mm, width_mm, height_mm, thickness_mm, availability, is_active, image_url, opening_stock, current_stock, minimum_stock, stock_unit, specifications_notes, created_at, updated_at, product_prices(price_per_kg, updated_at)';
 
 // ---------------------------------------------------------------------------
 // Public
@@ -103,6 +107,7 @@ export async function fetchActiveProducts(): Promise<Product[]> {
     .from('products')
     .select(PRODUCT_COLUMNS)
     .eq('is_active', true)
+    .eq('category', PERFORATED_CATEGORY)
     .order('height_mm')
     .order('thickness_mm')
     .order('width_mm');
@@ -170,6 +175,7 @@ export async function fetchAllProducts(): Promise<Product[]> {
   const { data, error } = await db()
     .from('products')
     .select(PRODUCT_COLUMNS)
+    .eq('category', PERFORATED_CATEGORY)
     .order('height_mm')
     .order('thickness_mm')
     .order('width_mm');
@@ -182,6 +188,8 @@ export interface ProductInput {
   category?: string;
   product_type?: string;
   material?: string | null;
+  finish?: string | null;
+  length_mm?: number | null;
   sku?: string;
   barcode?: string;
   width_mm: number;
@@ -229,7 +237,11 @@ export async function createProductsBatch(items: BatchProductInput[]): Promise<B
 }
 
 export async function fetchProductCategories(): Promise<ProductCategory[]> {
-  const { data, error } = await db().from('product_categories').select('id, name, code, created_at').order('name');
+  const { data, error } = await db()
+    .from('product_categories')
+    .select('id, name, code, created_at')
+    .eq('is_active', true)
+    .order('name');
   if (error) throw error;
   return (data ?? []) as ProductCategory[];
 }

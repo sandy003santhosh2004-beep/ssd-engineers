@@ -46,9 +46,11 @@ export function previewProductSku(
   return `SSD-${code}-${h}-${t}-${w}`;
 }
 
-export function formatSpecLine(p: Pick<Product, 'height_mm' | 'width_mm' | 'thickness_mm' | 'material'>): string {
-  const base = `${p.height_mm} × ${p.width_mm} × ${formatThickness(p.thickness_mm)} mm`;
-  return p.material ? `${p.material} · ${base}` : base;
+export function formatSpecLine(
+  p: Pick<Product, 'height_mm' | 'width_mm' | 'thickness_mm' | 'length_mm' | 'material' | 'finish'>,
+): string {
+  const dims = `${p.height_mm} × ${p.width_mm} × ${formatThickness(p.thickness_mm)} mm${p.length_mm ? ` × ${p.length_mm} mm L` : ''}`;
+  return [p.material, p.finish, dims].filter(Boolean).join(' · ');
 }
 
 /** Renders a Code 128 barcode onto an SVG element. */
@@ -152,6 +154,8 @@ function productsToExportRows(products: Product[]) {
     Category: p.category,
     'Product Type': p.product_type ?? p.category,
     Material: p.material ?? '',
+    Finish: p.finish ?? '',
+    'Length (mm)': p.length_mm ?? '',
     'Height (mm)': p.height_mm,
     'Width (mm)': p.width_mm,
     'Thickness (mm)': Number(p.thickness_mm),
@@ -193,6 +197,8 @@ export function downloadImportTemplate() {
       Category: 'Perforated Cable Tray',
       'Product Type': 'Perforated Cable Tray',
       Material: 'GI',
+      Finish: 'Pre-Galvanized',
+      'Length (mm)': 2500,
       'Height (mm)': 75,
       'Width (mm)': 150,
       'Thickness (mm)': 2,
@@ -238,7 +244,8 @@ export function parseImportRows(
   const existingSkus = new Set(existingProducts.map((p) => p.sku.toUpperCase()));
   const existingConfigs = new Set(
     existingProducts.map(
-      (p) => `${p.category.toLowerCase()}|${p.width_mm}|${p.height_mm}|${Number(p.thickness_mm)}`,
+      (p) =>
+        `${p.category.toLowerCase()}|${p.width_mm}|${p.height_mm}|${Number(p.thickness_mm)}|${p.length_mm ?? 0}|${(p.material ?? '').toLowerCase()}|${(p.finish ?? '').toLowerCase()}`,
     ),
   );
   const seenSkus = new Set<string>();
@@ -252,8 +259,18 @@ export function parseImportRows(
     const name = getCol(raw, 'Product Name', 'Name', 'product_name');
     const sku = getCol(raw, 'SKU', 'sku').toUpperCase().replace(/\s+/g, '-') || null;
     const category = getCol(raw, 'Category', 'category') || 'Perforated Cable Tray';
-    const productType = getCol(raw, 'Product Type', 'Type', 'product_type') || category;
+    if (category.toLowerCase() !== 'perforated cable tray') {
+      validationErrors.push({
+        row: rowNum,
+        sku,
+        message: `Unsupported category "${category}". Only Perforated Cable Tray is allowed.`,
+      });
+      return;
+    }
+    const productType = getCol(raw, 'Product Type', 'Type', 'product_type') || 'Perforated Cable Tray';
     const material = getCol(raw, 'Material', 'material') || null;
+    const finish = getCol(raw, 'Finish', 'finish') || null;
+    const lengthStr = getCol(raw, 'Length (mm)', 'Length', 'length_mm');
     const heightStr = getCol(raw, 'Height (mm)', 'Height', 'height_mm');
     const widthStr = getCol(raw, 'Width (mm)', 'Width', 'width_mm');
     const thicknessStr = getCol(raw, 'Thickness (mm)', 'Thickness', 'thickness_mm');
@@ -285,6 +302,16 @@ export function parseImportRows(
     if (!Number.isFinite(thickness) || thickness <= 0 || thickness > 10) {
       validationErrors.push({ row: rowNum, sku, message: 'Invalid Thickness (must be 0.1–10 mm).' });
       return;
+    }
+
+    let lengthMm: number | null = null;
+    if (lengthStr !== '') {
+      const l = Math.round(Number(lengthStr));
+      if (!Number.isFinite(l) || l < 100 || l > 12000) {
+        validationErrors.push({ row: rowNum, sku, message: 'Invalid Length (must be 100–12000 mm).' });
+        return;
+      }
+      lengthMm = l;
     }
 
     let price: number | null = null;
@@ -320,12 +347,12 @@ export function parseImportRows(
       seenSkus.add(sku);
     }
 
-    const configKey = `${category.toLowerCase()}|${width}|${height}|${thickness}`;
+    const configKey = `perforated cable tray|${width}|${height}|${thickness}|${lengthMm ?? 0}|${(material ?? '').toLowerCase()}|${(finish ?? '').toLowerCase()}`;
     if (existingConfigs.has(configKey) || seenConfigs.has(configKey)) {
       validationErrors.push({
         row: rowNum,
         sku,
-        message: `Duplicate configuration (${category}, ${width} × ${height} × ${thickness} mm).`,
+        message: `Duplicate Perforated Cable Tray configuration (${width} × ${height} × ${thickness} mm).`,
       });
       return;
     }
@@ -337,9 +364,11 @@ export function parseImportRows(
     const isActive = statusRaw === 'inactive' || statusRaw === 'false' || statusRaw === '0' ? false : true;
 
     validItems.push({
-      category,
+      category: 'Perforated Cable Tray',
       product_type: productType,
       material,
+      finish,
+      length_mm: lengthMm,
       name,
       sku: sku ?? undefined,
       height_mm: height,

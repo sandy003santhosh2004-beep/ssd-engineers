@@ -436,7 +436,6 @@ export function ContactPage() {
                   >
                     <option value="Perforated Cable Tray">Perforated Cable Tray</option>
                     <option value="Custom Perforated Cable Tray">Custom Perforated Cable Tray</option>
-                    <option value="Metal Sheet Fabrication Enquiry">Metal Sheet Fabrication Enquiry</option>
                   </select>
                   {errors.product_type && <p className="mt-1 text-xs text-red-600">{errors.product_type}</p>}
                 </div>

@@ -9,6 +9,8 @@ export interface Product {
   category: string;
   product_type?: string;
   material: string | null;
+  finish?: string | null;
+  length_mm?: number | null;
   width_mm: number;
   height_mm: number;
   thickness_mm: number;
@@ -50,6 +52,8 @@ export interface BatchProductInput {
   category: string;
   product_type?: string;
   material?: string | null;
+  finish?: string | null;
+  length_mm?: number | null;
   name?: string;
   sku?: string;
   height_mm: number;

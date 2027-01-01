@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Grid3X3, Plus, Save, X } from 'lucide-react';
-import type { BatchCreateResult, BatchProductInput, Product, ProductCategory } from '../../../types';
-import { createProductCategory, createProductsBatch } from '../../../lib/api';
+import { AlertCircle, CheckCircle2, Grid3X3, Save, X } from 'lucide-react';
+import type { BatchCreateResult, BatchProductInput, Product } from '../../../types';
+import { createProductsBatch, PERFORATED_CATEGORY } from '../../../lib/api';
 import { formatThickness } from '../../../lib/format';
 import { previewProductSku } from '../../../lib/productManagement';
 import { errorMessage } from '../../../lib/supabase';
@@ -21,11 +21,11 @@ interface MatrixRow {
 
 interface MatrixProductEntryModalProps {
   existingProducts: Product[];
-  categories: ProductCategory[];
   onClose: () => void;
   onSuccess: (message: string) => Promise<void>;
-  onCategoriesUpdated: () => Promise<void>;
 }
+
+const PCT_CATEGORIES = [{ id: 'pct', name: PERFORATED_CATEGORY, code: 'PCT' }];
 
 function parseNumberList(input: string, min: number, max: number, allowDecimal: boolean): number[] {
   const nums = input
@@ -38,24 +38,17 @@ function parseNumberList(input: string, min: number, max: number, allowDecimal: 
 
 export function MatrixProductEntryModal({
   existingProducts,
-  categories,
   onClose,
   onSuccess,
-  onCategoriesUpdated,
 }: MatrixProductEntryModalProps) {
-  const [category, setCategory] = useState(categories[0]?.name ?? 'Perforated Cable Tray');
-  const [productType, setProductType] = useState(categories[0]?.name ?? 'Perforated Cable Tray');
   const [material, setMaterial] = useState('');
+  const [finish, setFinish] = useState('');
+  const [lengthInput, setLengthInput] = useState('');
   const [stockUnit, setStockUnit] = useState('pcs');
 
   const [heightsInput, setHeightsInput] = useState('50, 75, 100');
   const [thicknessesInput, setThicknessesInput] = useState('1.8, 2');
   const [widthsInput, setWidthsInput] = useState('50, 100, 150, 300');
-
-  // Inline new category creator
-  const [addingCategory, setAddingCategory] = useState(false);
-  const [newCatName, setNewCatName] = useState('');
-  const [newCatCode, setNewCatCode] = useState('');
 
   const [rows, setRows] = useState<MatrixRow[]>([]);
   const [saving, setSaving] = useState(false);
@@ -66,7 +59,8 @@ export function MatrixProductEntryModal({
     () =>
       new Set(
         existingProducts.map(
-          (p) => `${p.category.toLowerCase()}|${p.width_mm}|${p.height_mm}|${Number(p.thickness_mm)}`,
+          (p) =>
+            `${p.width_mm}|${p.height_mm}|${Number(p.thickness_mm)}|${p.length_mm ?? 0}|${(p.material ?? '').toLowerCase()}|${(p.finish ?? '').toLowerCase()}`,
         ),
       ),
     [existingProducts],
@@ -76,25 +70,6 @@ export function MatrixProductEntryModal({
     () => new Set(existingProducts.map((p) => p.sku.toUpperCase())),
     [existingProducts],
   );
-
-  async function handleAddCategory() {
-    setErr(null);
-    if (newCatName.trim().length < 2 || !/^[A-Za-z0-9]{2,8}$/.test(newCatCode.trim())) {
-      setErr('Category name (min 2 chars) and SKU code (2–8 letters/numbers, e.g. LCT) are required.');
-      return;
-    }
-    try {
-      const created = await createProductCategory(newCatName, newCatCode);
-      await onCategoriesUpdated();
-      setCategory(created.name);
-      setProductType(created.name);
-      setNewCatName('');
-      setNewCatCode('');
-      setAddingCategory(false);
-    } catch (e) {
-      setErr(errorMessage(e, 'Could not create product category.'));
-    }
-  }
 
   function handleGenerate() {
     setErr(null);
@@ -109,26 +84,44 @@ export function MatrixProductEntryModal({
       return;
     }
 
+    let lengthMm: number | null = null;
+    if (lengthInput.trim() !== '') {
+      const l = Math.round(Number(lengthInput));
+      if (!Number.isFinite(l) || l < 100 || l > 12000) {
+        setErr('Length must be between 100 and 12000 mm (or leave blank).');
+        return;
+      }
+      lengthMm = l;
+    }
+
     const totalCombos = heights.length * thicknesses.length * widths.length;
     if (totalCombos > 500) {
       setErr(`Generated ${totalCombos} combinations. Please keep each matrix batch to 500 combinations or fewer.`);
       return;
     }
 
+    const matKey = material.trim().toLowerCase();
+    const finKey = finish.trim().toLowerCase();
+
     const generated: MatrixRow[] = [];
     for (const h of heights) {
       for (const t of thicknesses) {
         for (const w of widths) {
-          const cfgKey = `${category.trim().toLowerCase()}|${w}|${h}|${t}`;
-          const sku = previewProductSku(category, h, t, w, categories);
-          const isDuplicate = existingConfigKeys.has(cfgKey) || existingSkus.has(sku.toUpperCase());
+          const cfgKey = `${w}|${h}|${t}|${lengthMm ?? 0}|${matKey}|${finKey}`;
+          let sku = previewProductSku(PERFORATED_CATEGORY, h, t, w, PCT_CATEGORIES);
+          const isDuplicate = existingConfigKeys.has(cfgKey);
+          if (!isDuplicate && existingSkus.has(sku.toUpperCase())) {
+            // Different material/finish/length than existing base config -> auto-suffix SKU preview
+            let suffix = 2;
+            while (existingSkus.has(`${sku}-${suffix}`.toUpperCase())) suffix++;
+            sku = `${sku}-${suffix}`;
+          }
           generated.push({
             key: `${h}-${t}-${w}`,
             height_mm: h,
             thickness_mm: t,
             width_mm: w,
             sku,
-            // Do NOT automatically select everything — admin chooses which combinations become products
             selected: false,
             isDuplicate,
             priceInput: '',
@@ -159,6 +152,16 @@ export function MatrixProductEntryModal({
     if (selectedRows.length === 0) {
       setErr('Select at least one non-duplicate combination to save.');
       return;
+    }
+
+    let lengthMm: number | null = null;
+    if (lengthInput.trim() !== '') {
+      const l = Math.round(Number(lengthInput));
+      if (!Number.isFinite(l) || l < 100 || l > 12000) {
+        setErr('Length must be between 100 and 12000 mm (or leave blank).');
+        return;
+      }
+      lengthMm = l;
     }
 
     const seenSkus = new Set<string>();
@@ -194,9 +197,11 @@ export function MatrixProductEntryModal({
       }
 
       payload.push({
-        category: category.trim() || 'Perforated Cable Tray',
-        product_type: productType.trim() || category.trim() || 'Perforated Cable Tray',
+        category: PERFORATED_CATEGORY,
+        product_type: PERFORATED_CATEGORY,
         material: material.trim() || null,
+        finish: finish.trim() || null,
+        length_mm: lengthMm,
         sku: cleanSku,
         height_mm: r.height_mm,
         width_mm: r.width_mm,
@@ -217,7 +222,9 @@ export function MatrixProductEntryModal({
       setResult(res);
       if (res.created_count > 0) {
         await onSuccess(
-          `Matrix Entry created ${res.created_count} product(s)${res.failed_count > 0 ? ` (${res.failed_count} skipped/failed)` : ''}.`,
+          `Matrix Entry created ${res.created_count} Perforated Cable Tray configuration(s)${
+            res.failed_count > 0 ? ` (${res.failed_count} skipped/failed)` : ''
+          }.`,
         );
         if (res.failed_count === 0) {
           onClose();
@@ -238,10 +245,12 @@ export function MatrixProductEntryModal({
           <div className="flex items-center gap-2.5">
             <Grid3X3 className="h-5 w-5 text-accent-400" />
             <div>
-              <h3 className="font-display text-xl font-bold uppercase">Excel-Style Matrix Product Entry</h3>
+              <h3 className="font-display text-xl font-bold uppercase">
+                Perforated Cable Tray — Matrix Product Entry
+              </h3>
               <p className="text-xs text-steel-300">
-                Generate Height × Thickness × Width combinations, select which products to create, enter individual
-                prices &amp; stock, and save together.
+                Generate Height × Thickness × Width combinations for Perforated Cable Trays, select which configurations
+                to create, enter individual prices &amp; stock, and save together.
               </p>
             </div>
           </div>
@@ -284,54 +293,50 @@ export function MatrixProductEntryModal({
             </div>
           )}
 
-          {/* Step 1: Category, Type & Dimensions */}
+          {/* Step 1: Configuration Attributes & Dimensions */}
           <div className="rounded-xl border border-steel-200 bg-steel-50 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-steel-200 pb-3">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold uppercase text-steel-500">Product Category:</span>
+                <span className="rounded-md bg-navy-900 px-2.5 py-1 font-bold uppercase tracking-wide text-white">
+                  Perforated Cable Tray (PCT)
+                </span>
+              </div>
+              <span className="text-[11px] text-steel-600">SSD Engineers manufactures Perforated Cable Trays only</span>
+            </div>
+
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label className="font-semibold uppercase text-steel-700">1. Product Category</label>
-                  <button
-                    type="button"
-                    onClick={() => setAddingCategory((v) => !v)}
-                    className="text-[11px] font-semibold text-accent-600 hover:underline"
-                  >
-                    + New Category
-                  </button>
-                </div>
-                <select
-                  value={category}
-                  onChange={(e) => {
-                    setCategory(e.target.value);
-                    setProductType(e.target.value);
-                  }}
-                  className="input-field py-2"
-                >
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.name}>
-                      {c.name} ({c.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block font-semibold uppercase text-steel-700">2. Product Type</label>
-                <input
-                  type="text"
-                  value={productType}
-                  onChange={(e) => setProductType(e.target.value)}
-                  placeholder="e.g. Perforated Cable Tray"
-                  className="input-field py-2"
-                />
-              </div>
-
               <div>
                 <label className="mb-1 block font-semibold uppercase text-steel-700">Material (Optional)</label>
                 <input
                   type="text"
                   value={material}
                   onChange={(e) => setMaterial(e.target.value)}
-                  placeholder="e.g. GI, MS, SS"
+                  placeholder="e.g. GI, MS, SS 304"
+                  className="input-field py-2"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold uppercase text-steel-700">Finish (Optional)</label>
+                <input
+                  type="text"
+                  value={finish}
+                  onChange={(e) => setFinish(e.target.value)}
+                  placeholder="e.g. Pre-Galvanized, Hot-Dip, Powder Coated"
+                  className="input-field py-2"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold uppercase text-steel-700">Length in mm (Optional)</label>
+                <input
+                  type="number"
+                  min="100"
+                  max="12000"
+                  value={lengthInput}
+                  onChange={(e) => setLengthInput(e.target.value)}
+                  placeholder="e.g. 2500"
                   className="input-field py-2"
                 />
               </div>
@@ -347,43 +352,10 @@ export function MatrixProductEntryModal({
               </div>
             </div>
 
-            {addingCategory && (
-              <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-steel-200 bg-white p-3">
-                <div className="min-w-[200px] flex-1">
-                  <label className="mb-1 block text-[11px] font-semibold uppercase text-steel-600">
-                    New Category Name
-                  </label>
-                  <input
-                    type="text"
-                    value={newCatName}
-                    onChange={(e) => setNewCatName(e.target.value)}
-                    placeholder="e.g. Solid Bottom Tray"
-                    className="input-field py-1.5"
-                  />
-                </div>
-                <div className="w-36">
-                  <label className="mb-1 block text-[11px] font-semibold uppercase text-steel-600">
-                    SKU Code (2–8)
-                  </label>
-                  <input
-                    type="text"
-                    value={newCatCode}
-                    onChange={(e) => setNewCatCode(e.target.value.toUpperCase())}
-                    placeholder="e.g. SBT"
-                    className="input-field py-1.5 font-mono uppercase"
-                  />
-                </div>
-                <button type="button" onClick={handleAddCategory} className="btn-navy py-1.5 text-xs">
-                  <Plus className="h-3.5 w-3.5" />
-                  Add Category
-                </button>
-              </div>
-            )}
-
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block font-semibold uppercase text-steel-700">
-                  3. Heights in mm (comma-separated)
+                  Heights in mm (comma-separated)
                 </label>
                 <input
                   type="text"
@@ -396,7 +368,7 @@ export function MatrixProductEntryModal({
 
               <div>
                 <label className="mb-1 block font-semibold uppercase text-steel-700">
-                  4. Thicknesses in mm (comma-separated)
+                  Thicknesses in mm (comma-separated)
                 </label>
                 <input
                   type="text"
@@ -409,7 +381,7 @@ export function MatrixProductEntryModal({
 
               <div>
                 <label className="mb-1 block font-semibold uppercase text-steel-700">
-                  5. Widths in mm (comma-separated)
+                  Widths in mm (comma-separated)
                 </label>
                 <input
                   type="text"

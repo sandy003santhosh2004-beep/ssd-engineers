@@ -127,9 +127,14 @@ export function ProductDetailModal({
                   <dd className="font-semibold text-navy-900">{product.material || '—'}</dd>
                 </div>
                 <div>
+                  <dt className="text-steel-500">Finish</dt>
+                  <dd className="font-semibold text-navy-900">{product.finish || '—'}</dd>
+                </div>
+                <div>
                   <dt className="text-steel-500">Dimensions (H × W × T)</dt>
                   <dd className="font-bold text-navy-900">
                     {product.height_mm} × {product.width_mm} × {formatThickness(product.thickness_mm)} mm
+                    {product.length_mm ? ` × ${product.length_mm} mm L` : ''}
                   </dd>
                 </div>
                 <div>

@@ -22,13 +22,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { Availability, Product, ProductCategory } from '../../types';
+import type { Availability, Product } from '../../types';
 import { useAppData } from '../../context/AppDataContext';
 import {
   createProduct,
   deleteProduct,
   fetchAllProducts,
-  fetchProductCategories,
+  PERFORATED_CATEGORY,
   setProductPrice,
   updateProduct,
   uploadProductImage,
@@ -54,12 +54,12 @@ import { ProductImportModal } from '../../components/admin/products/ProductImpor
 import { StockManagerModal } from '../../components/admin/products/StockManagerModal';
 
 const AVAILABILITIES: Availability[] = ['in_stock', 'limited_stock', 'made_to_order', 'out_of_stock'];
+const PCT_ONLY_LIST = [{ id: 'pct', name: PERFORATED_CATEGORY, code: 'PCT' }];
 type SortField = 'newest' | 'sku' | 'name' | 'height' | 'width' | 'price' | 'stock';
 
 export function AdminProductsPage() {
   const { refreshPublicData } = useAppData();
   const [products, setProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,7 +69,6 @@ export function AdminProductsPage() {
 
   // Search, Filters, Sorting & Pagination
   const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [heightFilter, setHeightFilter] = useState<number | 'all'>('all');
   const [thicknessFilter, setThicknessFilter] = useState<number | 'all'>('all');
   const [stockFilter, setStockFilter] = useState<StockLevel | 'all'>('all');
@@ -86,12 +85,12 @@ export function AdminProductsPage() {
   const [barcodeProduct, setBarcodeProduct] = useState<Product | null>(null);
   const [stockProduct, setStockProduct] = useState<Product | null>(null);
 
-  // Single Product Add / Edit / Duplicate Modal
+  // Single Product Add / Edit / Duplicate Modal (Perforated Cable Tray only)
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [formCategory, setFormCategory] = useState('Perforated Cable Tray');
-  const [formProductType, setFormProductType] = useState('Perforated Cable Tray');
   const [formMaterial, setFormMaterial] = useState('');
+  const [formFinish, setFormFinish] = useState('');
+  const [formLength, setFormLength] = useState('');
   const [formName, setFormName] = useState('');
   const [formSku, setFormSku] = useState('');
   const [formHeight, setFormHeight] = useState('50');
@@ -113,9 +112,8 @@ export function AdminProductsPage() {
     setLoading(true);
     setErr(null);
     try {
-      const [all, cats] = await Promise.all([fetchAllProducts(), fetchProductCategories()]);
+      const all = await fetchAllProducts();
       setProducts(all);
-      setCategories(cats);
     } catch (e) {
       setErr(errorMessage(e, 'Failed to fetch products.'));
     } finally {
@@ -127,30 +125,25 @@ export function AdminProductsPage() {
     void load();
   }, [load]);
 
-  // Dashboard Metrics (Section 10 - live Supabase data)
+  // Dashboard Metrics (Perforated Cable Trays only - live Supabase data)
   const metrics = useMemo(() => {
     const active = products.filter((p) => p.is_active).length;
-    const distinctCats = new Set(products.map((p) => p.category)).size;
+    const heightSeriesCount = new Set(products.map((p) => p.height_mm)).size;
     const lowStock = products.filter((p) => getStockLevel(p) === 'low_stock').length;
     const outOfStock = products.filter((p) => getStockLevel(p) === 'out_of_stock').length;
     const recent = [...products]
       .sort((a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime())
       .slice(0, 4);
-    return { total: products.length, active, categories: distinctCats, lowStock, outOfStock, recent };
+    return { total: products.length, active, heightSeriesCount, lowStock, outOfStock, recent };
   }, [products]);
 
   const heights = useMemo(() => uniqueSorted(products.map((p) => p.height_mm)), [products]);
   const thicknesses = useMemo(() => uniqueSorted(products.map((p) => Number(p.thickness_mm))), [products]);
-  const categoryNames = useMemo(
-    () => [...new Set([...categories.map((c) => c.name), ...products.map((p) => p.category)])].sort(),
-    [categories, products],
-  );
 
   // Filtering + Sorting
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = products.filter((p) => {
-      if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (heightFilter !== 'all' && p.height_mm !== heightFilter) return false;
       if (thicknessFilter !== 'all' && Number(p.thickness_mm) !== thicknessFilter) return false;
       if (stockFilter !== 'all' && getStockLevel(p) !== stockFilter) return false;
@@ -164,8 +157,8 @@ export function AdminProductsPage() {
           p.barcode.toLowerCase().includes(q) ||
           p.product_code.toLowerCase().includes(q) ||
           p.name.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q) ||
           (p.material ?? '').toLowerCase().includes(q) ||
+          (p.finish ?? '').toLowerCase().includes(q) ||
           String(p.width_mm).includes(q) ||
           dim.includes(q.replace(/\s+/g, '')) ||
           dimH.includes(q.replace(/\s+/g, ''));
@@ -195,11 +188,11 @@ export function AdminProductsPage() {
           return 0;
       }
     });
-  }, [products, search, categoryFilter, heightFilter, thicknessFilter, stockFilter, statusFilter, sortBy, sortAsc]);
+  }, [products, search, heightFilter, thicknessFilter, stockFilter, statusFilter, sortBy, sortAsc]);
 
   useEffect(() => {
     setPage(1);
-  }, [search, categoryFilter, heightFilter, thicknessFilter, stockFilter, statusFilter, sortBy, sortAsc, pageSize]);
+  }, [search, heightFilter, thicknessFilter, stockFilter, statusFilter, sortBy, sortAsc, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const paginated = useMemo(() => {
@@ -233,9 +226,9 @@ export function AdminProductsPage() {
 
   function openAddModal() {
     setEditingProduct(null);
-    setFormCategory(categories[0]?.name ?? 'Perforated Cable Tray');
-    setFormProductType(categories[0]?.name ?? 'Perforated Cable Tray');
     setFormMaterial('');
+    setFormFinish('');
+    setFormLength('');
     setFormName('');
     setFormSku('');
     setFormHeight(String(heights[0] ?? 50));
@@ -255,9 +248,9 @@ export function AdminProductsPage() {
 
   function openEditModal(p: Product) {
     setEditingProduct(p);
-    setFormCategory(p.category);
-    setFormProductType(p.product_type ?? p.category);
     setFormMaterial(p.material ?? '');
+    setFormFinish(p.finish ?? '');
+    setFormLength(p.length_mm ? String(p.length_mm) : '');
     setFormName(p.name);
     setFormSku(p.sku);
     setFormHeight(String(p.height_mm));
@@ -277,11 +270,11 @@ export function AdminProductsPage() {
 
   function openDuplicateModal(p: Product) {
     setEditingProduct(null);
-    setFormCategory(p.category);
-    setFormProductType(p.product_type ?? p.category);
     setFormMaterial(p.material ?? '');
+    setFormFinish(p.finish ?? '');
+    setFormLength(p.length_mm ? String(p.length_mm) : '');
     setFormName('');
-    setFormSku(''); // auto-generate fresh unique SKU
+    setFormSku('');
     setFormHeight(String(p.height_mm));
     setFormWidth(String(p.width_mm));
     setFormThickness(formatThickness(p.thickness_mm));
@@ -294,7 +287,7 @@ export function AdminProductsPage() {
     setFormImageUrl(p.image_url ?? null);
     setFormSpecsNotes(p.specifications_notes ?? '');
     setFormActive(true);
-    setNotice(`Duplicating ${p.sku}. Adjust dimensions or category so the new product is unique, then click Create.`);
+    setNotice(`Duplicating ${p.sku}. Adjust dimensions, length, material, or finish so the new configuration is unique.`);
     setModalOpen(true);
   }
 
@@ -360,12 +353,24 @@ export function AdminProductsPage() {
       parsedPrice = Math.round(p * 100) / 100;
     }
 
+    let parsedLength: number | null = null;
+    if (formLength.trim() !== '') {
+      const l = Math.round(Number(formLength));
+      if (!Number.isFinite(l) || l < 100 || l > 12000) {
+        setErr('Length must be between 100 and 12000 mm (or leave blank).');
+        return;
+      }
+      parsedLength = l;
+    }
+
     setSaving(true);
     try {
       const payload: ProductInput = {
-        category: formCategory.trim() || 'Perforated Cable Tray',
-        product_type: formProductType.trim() || formCategory.trim() || 'Perforated Cable Tray',
+        category: PERFORATED_CATEGORY,
+        product_type: PERFORATED_CATEGORY,
         material: formMaterial.trim() || null,
+        finish: formFinish.trim() || null,
+        length_mm: parsedLength,
         name: formName.trim() || undefined,
         sku: editingProduct ? editingProduct.sku : formSku.trim() || undefined,
         width_mm: w,
@@ -433,8 +438,8 @@ export function AdminProductsPage() {
     const w = Number(formWidth);
     const t = Number(formThickness);
     if (!Number.isFinite(h) || !Number.isFinite(w) || !Number.isFinite(t)) return '';
-    return previewProductSku(formCategory, h, t, w, categories);
-  }, [formCategory, formHeight, formWidth, formThickness, categories]);
+    return previewProductSku(PERFORATED_CATEGORY, h, t, w, PCT_ONLY_LIST);
+  }, [formHeight, formWidth, formThickness]);
 
   return (
     <div className="space-y-6">
@@ -498,8 +503,8 @@ export function AdminProductsPage() {
         </div>
 
         <div className="rounded-xl border border-steel-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-bold uppercase text-steel-500">Categories</div>
-          <div className="mt-2 font-display text-3xl font-extrabold text-navy-900">{metrics.categories}</div>
+          <div className="text-xs font-bold uppercase text-steel-500">Height Series</div>
+          <div className="mt-2 font-display text-3xl font-extrabold text-navy-900">{metrics.heightSeriesCount}</div>
         </div>
 
         <button
@@ -594,32 +599,18 @@ export function AdminProductsPage() {
         </div>
       )}
 
-      {/* Search, Filters & Sort Controls */}
-      <div className="grid gap-3 rounded-xl border border-steel-200 bg-white p-4 shadow-xs sm:grid-cols-2 lg:grid-cols-7">
+      {/* Search, Filters & Sort Controls (Perforated Cable Tray only) */}
+      <div className="grid gap-3 rounded-xl border border-steel-200 bg-white p-4 shadow-xs sm:grid-cols-2 lg:grid-cols-6">
         <div className="relative lg:col-span-2">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-steel-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search SKU, barcode, name, width, material..."
+            placeholder="Search SKU, barcode, name, width, material, finish..."
             className="input-field py-2 pl-9"
           />
         </div>
-
-        <select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          className="input-field py-2"
-          aria-label="Filter by category"
-        >
-          <option value="all">All Categories</option>
-          {categoryNames.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
 
         <select
           value={heightFilter}
@@ -758,7 +749,14 @@ export function AdminProductsPage() {
                         {p.sku}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-navy-900">
-                        {p.height_mm} × {p.width_mm} × {formatThickness(p.thickness_mm)} mm
+                        <div>
+                          {p.height_mm} × {p.width_mm} × {formatThickness(p.thickness_mm)} mm
+                        </div>
+                        {(p.length_mm || p.finish) && (
+                          <div className="text-[11px] font-normal text-steel-500">
+                            {[p.length_mm ? `L: ${p.length_mm} mm` : null, p.finish].filter(Boolean).join(' · ')}
+                          </div>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5">
                         {p.price_per_kg !== null ? (
@@ -923,40 +921,43 @@ export function AdminProductsPage() {
             </div>
 
             <form onSubmit={handleSaveProduct} className="space-y-4 p-6 text-xs">
+              <div className="flex items-center justify-between rounded-lg border border-steel-200 bg-steel-50 px-3.5 py-2.5">
+                <span className="font-semibold uppercase text-steel-600">Category</span>
+                <span className="rounded bg-navy-900 px-2.5 py-0.5 font-bold uppercase text-white">
+                  Perforated Cable Tray (PCT)
+                </span>
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1 block font-semibold uppercase text-steel-700">Category</label>
-                  <select
-                    value={formCategory}
-                    onChange={(e) => {
-                      setFormCategory(e.target.value);
-                      if (!editingProduct) setFormProductType(e.target.value);
-                    }}
-                    className="input-field py-2"
-                  >
-                    {categoryNames.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block font-semibold uppercase text-steel-700">Product Type</label>
-                  <input
-                    type="text"
-                    value={formProductType}
-                    onChange={(e) => setFormProductType(e.target.value)}
-                    className="input-field py-2"
-                  />
-                </div>
                 <div>
                   <label className="mb-1 block font-semibold uppercase text-steel-700">Material</label>
                   <input
                     type="text"
                     value={formMaterial}
                     onChange={(e) => setFormMaterial(e.target.value)}
-                    placeholder="e.g. GI, MS, SS"
+                    placeholder="e.g. GI, MS, SS 304"
+                    className="input-field py-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold uppercase text-steel-700">Finish (Optional)</label>
+                  <input
+                    type="text"
+                    value={formFinish}
+                    onChange={(e) => setFormFinish(e.target.value)}
+                    placeholder="e.g. Pre-Galvanized, Powder Coated"
+                    className="input-field py-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold uppercase text-steel-700">Length in mm (Optional)</label>
+                  <input
+                    type="number"
+                    min="100"
+                    max="12000"
+                    value={formLength}
+                    onChange={(e) => setFormLength(e.target.value)}
+                    placeholder="e.g. 2500"
                     className="input-field py-2"
                   />
                 </div>
@@ -1024,7 +1025,7 @@ export function AdminProductsPage() {
                     type="text"
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
-                    placeholder={`Auto: ${formCategory} ${formWidth} × ${formHeight} mm`}
+                    placeholder={`Auto: ${PERFORATED_CATEGORY} ${formWidth} × ${formHeight} mm`}
                     className="input-field py-2"
                   />
                 </div>
@@ -1182,12 +1183,7 @@ export function AdminProductsPage() {
       {matrixOpen && (
         <MatrixProductEntryModal
           existingProducts={products}
-          categories={categories}
           onClose={() => setMatrixOpen(false)}
-          onCategoriesUpdated={async () => {
-            const cats = await fetchProductCategories();
-            setCategories(cats);
-          }}
           onSuccess={async (msg) => {
             setNotice(msg);
             await Promise.all([load(), refreshPublicData()]);

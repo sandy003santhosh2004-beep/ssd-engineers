@@ -80,7 +80,8 @@ await db.exec(read('supabase/migrations/20261231000200_storage.sql'));
 await db.exec(read('supabase/seed.sql'));
 await db.exec(read('supabase/migrations/20270101000100_product_wise_pricing.sql'));
 await db.exec(read('supabase/migrations/20270101000200_product_management_upgrade.sql'));
-check('all migrations including product_management_upgrade applied cleanly without data loss', true);
+await db.exec(read('supabase/migrations/20270101000300_perforated_cable_trays_only.sql'));
+check('all migrations including perforated_cable_trays_only applied cleanly without data loss', true);
 
 await db.exec(`
   insert into auth.users (id, email) values
@@ -246,10 +247,12 @@ const batchRes = (
   await rows(`select public.admin_create_products_batch($1::jsonb) as r`, [
     JSON.stringify([
       {
-        category: 'Ladder Cable Tray',
-        product_type: 'Ladder Cable Tray',
+        category: 'Perforated Cable Tray',
+        product_type: 'Perforated Cable Tray',
         material: 'GI',
-        height_mm: 100,
+        finish: 'Hot-Dip Galvanized',
+        length_mm: 2500,
+        height_mm: 125,
         width_mm: 300,
         thickness_mm: 2,
         price_per_kg: 155,
@@ -259,8 +262,16 @@ const batchRes = (
         stock_unit: 'pcs',
       },
       {
+        // Unrelated category must be rejected
+        category: 'Cable Raceway',
+        height_mm: 50,
+        width_mm: 100,
+        thickness_mm: 1.8,
+      },
+      {
         // Duplicate of existing prodA configuration -> must fail without aborting valid row 1
         category: 'Perforated Cable Tray',
+        material: 'MS',
         height_mm: 50,
         width_mm: 50,
         thickness_mm: 1.8,
@@ -269,8 +280,20 @@ const batchRes = (
   ])
 )[0].r;
 
-check('Matrix/Batch created 1 new product and rejected 1 duplicate', batchRes.created_count === 1 && batchRes.failed_count === 1);
-check('Auto-generated SKU for Ladder Cable Tray = SSD-LCT-100-020-300', batchRes.created[0].sku === 'SSD-LCT-100-020-300', batchRes.created[0]?.sku);
+check(
+  'Matrix/Batch created 1 valid Perforated Cable Tray and rejected 1 unrelated category + 1 duplicate',
+  batchRes.created_count === 1 && batchRes.failed_count === 2,
+  JSON.stringify(batchRes),
+);
+check('Auto-generated SKU for Perforated Cable Tray = SSD-PCT-125-020-300', batchRes.created[0].sku === 'SSD-PCT-125-020-300', batchRes.created[0]?.sku);
+
+await expectError(
+  'Direct insert of unrelated category is blocked by DB trigger',
+  () => rows(`insert into public.products (category, width_mm, height_mm, thickness_mm) values ('Ladder Cable Tray', 200, 100, 2)`),
+  /Perforated Cable Tray/,
+);
+const activeCats = await rows(`select name from public.product_categories where is_active = true`);
+check('Only Perforated Cable Tray category is active', activeCats.length === 1 && activeCats[0].name === 'Perforated Cable Tray');
 
 const newProdId = batchRes.created[0].id;
 const newProdPrice = (await rows(`select price_per_kg from public.product_prices where product_id = $1`, [newProdId]))[0];
