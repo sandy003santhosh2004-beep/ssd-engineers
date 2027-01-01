@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { Product, ProductPriceHistoryEntry } from '../../types';
 import { useAppData } from '../../context/AppDataContext';
-import { fetchAllProducts, fetchProductPriceHistory, setProductPrice } from '../../lib/api';
+import { fetchAllProducts, fetchProductCategories, fetchProductPriceHistory, setProductPrice } from '../../lib/api';
 import { uniqueSorted } from '../../lib/catalogue';
 import { formatDateTimeIST, formatINR, formatThickness } from '../../lib/format';
 import { errorMessage } from '../../lib/supabase';
@@ -20,12 +20,14 @@ import { errorMessage } from '../../lib/supabase';
 export function AdminPricingPage() {
   const { refreshPublicData } = useAppData();
   const [products, setProducts] = useState<Product[]>([]);
+  const [categoryNamesDb, setCategoryNamesDb] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Search & filters
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [heightFilter, setHeightFilter] = useState<number | 'all'>('all');
   const [thicknessFilter, setThicknessFilter] = useState<number | 'all'>('all');
   const [materialFilter, setMaterialFilter] = useState<string>('all');
@@ -45,8 +47,9 @@ export function AdminPricingPage() {
     setLoading(true);
     setErr(null);
     try {
-      const all = await fetchAllProducts();
+      const [all, cats] = await Promise.all([fetchAllProducts(), fetchProductCategories().catch(() => [])]);
       setProducts(all);
+      setCategoryNamesDb(cats.map((c) => c.name));
     } catch (e) {
       setErr(errorMessage(e, 'Unable to load products and prices.'));
     } finally {
@@ -59,6 +62,11 @@ export function AdminPricingPage() {
   }, [loadProducts]);
 
   const heights = useMemo(() => uniqueSorted(products.map((p) => p.height_mm)), [products]);
+  // Every product type / category: all defined categories plus any used by products (e.g. Cable Raceway, Perforated Cable Tray)
+  const categoryOptions = useMemo(() => {
+    const names = [...new Set([...categoryNamesDb, ...products.map((p) => p.category)])].sort();
+    return names.map((name) => ({ name, count: products.filter((p) => p.category === name).length }));
+  }, [categoryNamesDb, products]);
   const thicknesses = useMemo(() => uniqueSorted(products.map((p) => Number(p.thickness_mm))), [products]);
   const materials = useMemo(
     () => [...new Set(products.map((p) => p.material).filter((m): m is string => Boolean(m)))].sort(),
@@ -70,6 +78,7 @@ export function AdminPricingPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
+      if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (heightFilter !== 'all' && p.height_mm !== heightFilter) return false;
       if (thicknessFilter !== 'all' && Number(p.thickness_mm) !== thicknessFilter) return false;
       if (materialFilter !== 'all' && (p.material ?? '') !== materialFilter) return false;
@@ -89,7 +98,7 @@ export function AdminPricingPage() {
       }
       return true;
     });
-  }, [products, search, heightFilter, thicknessFilter, materialFilter, priceStatusFilter]);
+  }, [products, search, categoryFilter, heightFilter, thicknessFilter, materialFilter, priceStatusFilter]);
 
   function openEditPrice(p: Product) {
     setErr(null);
@@ -178,17 +187,31 @@ export function AdminPricingPage() {
       )}
 
       {/* Search & Filters */}
-      <div className="grid gap-3 rounded-xl border border-steel-200 bg-white p-4 shadow-xs sm:grid-cols-2 lg:grid-cols-6">
+      <div className="grid gap-3 rounded-xl border border-steel-200 bg-white p-4 shadow-xs sm:grid-cols-2 lg:grid-cols-7">
         <div className="relative lg:col-span-2">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-steel-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search product name, code, width, or material..."
+            placeholder="Search product name, SKU, type, width, or material..."
             className="input-field py-2 pl-9"
           />
         </div>
+
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          className="input-field py-2"
+          aria-label="Filter by product type"
+        >
+          <option value="all">All Product Types ({products.length})</option>
+          {categoryOptions.map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name} ({c.count})
+            </option>
+          ))}
+        </select>
 
         <select
           value={heightFilter}
